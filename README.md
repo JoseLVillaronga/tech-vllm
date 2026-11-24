@@ -589,6 +589,51 @@ EMBEDDINGS_BACKEND_PORT=18005
 
 ---
 
+### 8. Motor Alternativo de Atención Lineal: `howard-hou/EmbeddingRWKV-0.4B` (`rwkv-embeddings`)
+
+La suite incluye un segundo motor de embeddings de producción basado en **Atención Lineal RWKV-7** ([`app_embeddings_rwkv.py`](app_embeddings_rwkv.py)), que entrega vectores de **1024 dimensiones** con consumo de VRAM plano $\mathcal{O}(1)$ (~1.1 GB fijos incluso procesando secuencias de 32.768 tokens a ~26.900 tok/s, eliminando picos cuadráticos de activación durante ingestas masivas) y mayor margen discriminativo ($\Delta$) frente a distractores en español jurídico y técnico (ver informe en [`docs/pruebas_campo/prueba_campo_linear_embeddings_rwkv_2026-10-25.md`](docs/pruebas_campo/prueba_campo_linear_embeddings_rwkv_2026-10-25.md)).
+
+#### Paso 1: Instalar dependencias de compilación JIT CUDA y runtime RWKV
+Con el entorno virtual (`venv`) activado y `nvcc` (CUDA Toolkit) instalado en el sistema:
+
+```bash
+source venv/bin/activate
+pip install "rwkv-emb>=0.2.6" "ninja>=1.13.0" "huggingface_hub>=0.28.0"
+```
+> **Nota técnica:** `ninja` es indispensable en `venv/bin` porque `rwkv-emb` compila automáticamente en el primer arranque el kernel CUDA nativo (`rwkv7_state_fwd_fp16.cu`) para la arquitectura de la GPU local.
+
+#### Paso 2: Descargar el checkpoint oficial (`rwkv0b4-emb-curriculum.pth`)
+Ejecuta el descargador incluido en el repositorio (descarga el checkpoint desde `howard-hou/EmbeddingRWKV` en Hugging Face hacia `lab_linear_embeddings/models/rwkv0b4-emb-curriculum.pth`):
+
+```bash
+./venv/bin/python lab_linear_embeddings/download_model.py --model base
+```
+
+#### Paso 3: Configurar variables en `.env` (opcional)
+[`app_embeddings_rwkv.py`](app_embeddings_rwkv.py) resuelve por defecto la ruta relativa `lab_linear_embeddings/models/rwkv0b4-emb-curriculum.pth`, pero puedes personalizarla en `.env`:
+
+```ini
+EMBEDDINGS_BACKEND_PORT=18005
+EMBEDDINGS_BATCH_SIZE=32
+RWKV_EMBEDDINGS_MODEL_PATH=lab_linear_embeddings/models/rwkv0b4-emb-curriculum.pth
+```
+
+#### Paso 4: Instalar y activar el servicio `systemd` (`rwkv-embeddings.service`)
+El script autoinstalador detiene y deshabilita automáticamente `vllm-embeddings.service` (para liberar el puerto `:18005`) e instala `rwkv-embeddings.service`:
+
+```bash
+./install_rwkv_embeddings_service.sh
+```
+
+* **Comandos de administración:**
+  * Ver estado: `sudo systemctl status rwkv-embeddings`
+  * Ver logs: `sudo journalctl -u rwkv-embeddings -f`
+  * Reiniciar: `sudo systemctl restart rwkv-embeddings`
+* **Compatibilidad Transparente (`compatibility-alias`):** [`app_embeddings_rwkv.py`](app_embeddings_rwkv.py) expone en `GET /v1/models` tanto `howard-hou/EmbeddingRWKV-0.4B` como los alias `Qwen/Qwen3-Embedding-0.6B`, `text-embedding-3-small` y `text-embedding-ada-002`. Esto permite conmutar el motor sin modificar la configuración de clientes como Open-WebUI.
+* ⚠️ **Reindexado Obligatorio al Cambiar de Motor (Ley 4):** Aunque ambos motores producen vectores de `1024` dimensiones, sus espacios latentes son distintos. Si conmutas entre `Qwen3-Embedding-0.6B` y `EmbeddingRWKV-0.4B`, **debes re-sincronizar / reindexar las tablas de LanceDB** para que los vectores almacenados y los vectores de consulta pertenezcan al mismo modelo.
+
+---
+
 ## 🖥️ Dashboard Web de Administración: vLLM-Dashboard
 
 Para gestionar la suite de manera más simple y visual sin recurrir a la terminal, el proyecto incluye un Dashboard Web responsive desarrollado con Flask y Tailwind CSS que corre en el puerto **`8004`**.
