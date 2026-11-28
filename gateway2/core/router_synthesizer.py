@@ -26,6 +26,7 @@ from gateway2.core.database import get_db
 EVALUATOR_PORT = int(os.getenv("EVALUATOR_BACKEND_PORT", "18300"))
 MASTER_KEY = os.getenv("API_KEY", "")
 EVALUATOR_ALIAS = os.getenv("EVALUATOR_ALIAS", "TwIL-LM3-Pro.Q4_K_M")
+EVALUATOR_TIMEOUT = float(os.getenv("EVALUATOR_TIMEOUT", "20.0"))
 MAX_HOPS_DEFAULT = int(os.getenv("GATEWAY_DISPATCHER_MAX_HOPS", "3"))
 MAX_EVIDENCE_CHARS = int(os.getenv("GATEWAY_DISPATCHER_MAX_CHARS", "25000"))
 
@@ -126,8 +127,8 @@ Herramientas disponibles si falta información:
 """
 
 
-def _call_router_slm(messages: List[Dict[str, str]], timeout: float = 8.5) -> Optional[Dict[str, Any]]:
-    """Invoca al SLM Router (:18300) con reasoning_effort='none' para latencia ultrarrápida."""
+def _call_router_slm(messages: List[Dict[str, str]], timeout: float = EVALUATOR_TIMEOUT) -> Optional[Dict[str, Any]]:
+    """Invoca al SLM Router (:18300) con reasoning_effort='none' para latencia ultrarrápida (soporta GPU y CPU/RAM)."""
     url = f"http://127.0.0.1:{EVALUATOR_PORT}/v1/chat/completions"
     payload = {
         "model": EVALUATOR_ALIAS,

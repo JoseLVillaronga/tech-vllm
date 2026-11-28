@@ -52,11 +52,17 @@ fi
 # Detección inteligente de Arquitectura / Familia del Modelo
 MODEL_LOWER="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 IS_FLINT=false
+IS_INKLING=false
+IS_OLALA=false
 if [[ "${MODEL_LOWER}" == *flint* ]]; then
     IS_FLINT=true
+elif [[ "${MODEL_LOWER}" == *inkling* ]]; then
+    IS_INKLING=true
+elif [[ "${MODEL_LOWER}" == *olala* ]]; then
+    IS_OLALA=true
 fi
 
-# Selección dinámica del binario llama-server (Conmutación automática para modelos Flint)
+# Selección dinámica del binario llama-server (Conmutación automática por familia)
 LLAMA_BIN="${RESOLVED_LLAMA_DIR}/build/bin/llama-server"
 if [ "${IS_FLINT}" = "true" ]; then
     # Flint requiere soporte PR #30928 (upstream llama.cpp o runtime compilado compatible)
@@ -64,6 +70,11 @@ if [ "${IS_FLINT}" = "true" ]; then
         LLAMA_BIN="${USER_HOME}/llama.cpp/build/bin/llama-server"
     elif [ -f "${USER_HOME}/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.67.0/llama-server" ]; then
         LLAMA_BIN="${USER_HOME}/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.67.0/llama-server"
+    fi
+elif [ "${IS_OLALA}" = "true" ]; then
+    # Olala utiliza su fork específico si está disponible en llama.cpp-olala
+    if [ -f "${USER_HOME}/llama.cpp-olala/build/bin/llama-server" ]; then
+        LLAMA_BIN="${USER_HOME}/llama.cpp-olala/build/bin/llama-server"
     fi
 fi
 
@@ -128,7 +139,7 @@ fi
 
 # 5.2 Parámetros Condicionales por Arquitectura (MoE vs Denso)
 IS_MOE="${LLAMA_IS_MOE:-false}"
-if [ "${IS_FLINT}" = "true" ]; then
+if [ "${IS_FLINT}" = "true" ] || [ "${IS_INKLING}" = "true" ] || [ "${IS_OLALA}" = "true" ]; then
     IS_MOE="true"
 fi
 MOE_ARGS=()
@@ -144,6 +155,23 @@ if [ "${IS_MOE}" = "true" ]; then
 else
     ARCH_TYPE="Denso (Dense Transformer)"
     MOE_DESC="No aplica (desactivado)"
+fi
+
+# 5.2.1 Soporte de Drafter Especulativo Opcional (ej. Inkling-2-Mini-ATX-Drafter-Q8_0.gguf)
+DRAFTER_ARGS=()
+RAW_DRAFTER="${LLAMA_DRAFTER:-}"
+if [ -z "${RAW_DRAFTER}" ] && [ "${IS_INKLING}" = "true" ]; then
+    CAND_DRAFTER="$(dirname "${MODEL_PATH}")/Inkling-2-Mini-ATX-Drafter-Q8_0.gguf"
+    if [ -f "${CAND_DRAFTER}" ]; then
+        RAW_DRAFTER="${CAND_DRAFTER}"
+    fi
+fi
+if [ -n "${RAW_DRAFTER}" ]; then
+    DRAFTER_PATH="${RAW_DRAFTER/\$LLAMA_DIR/$RESOLVED_LLAMA_DIR}"
+    DRAFTER_PATH="${DRAFTER_PATH/\$HOME/$USER_HOME}"
+    if [ -f "${DRAFTER_PATH}" ]; then
+        DRAFTER_ARGS=(-md "${DRAFTER_PATH}")
+    fi
 fi
 
 # 5.3 Cuantización de KV Cache (Optimización de VRAM para grandes contextos)
@@ -284,6 +312,7 @@ exec "${LLAMA_BIN}" \
   --model "${MODEL_PATH}" \
   --alias "${FULL_ALIAS}" \
   "${MMPROJ_ARGS[@]}" \
+  "${DRAFTER_ARGS[@]}" \
   "${MOE_ARGS[@]}" \
   "${CACHE_ARGS[@]}" \
   "${CHAT_TEMPLATE_ARGS[@]}" \

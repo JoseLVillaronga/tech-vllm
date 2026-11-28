@@ -95,12 +95,18 @@ echo "🔌 Puerto Backend:   ${PORT}"
 echo "🧠 Contexto Máximo:  ${CTX_SIZE} tokens"
 echo "⚡ Batch Lógico:     ${BATCH_SIZE}"
 echo "🚀 Micro-Batch (uB): ${UBATCH_SIZE}"
-echo "🎮 GPU Layers:       ${GPU_LAYERS} (99 = Aceleración GPU CUDA)"
+echo "🎮 GPU Layers:       ${GPU_LAYERS} (99 = Aceleración GPU CUDA | 0 = 100% RAM/CPU)"
 echo "🧵 Hilos CPU:        ${THREADS}"
 echo "👥 Slots Paralelos:  ${PARALLEL}"
 echo "🗜️ KV Cache K:       ${CACHE_TYPE_K}"
 echo "🗜️ KV Cache V:       ${CACHE_TYPE_V}"
 echo "============================================================"
+
+# Si GPU_LAYERS es 0, ocultar dispositivos CUDA para evitar que el driver reserve ~350 MB de contexto en VRAM
+if [ "${GPU_LAYERS}" -eq 0 ] 2>/dev/null; then
+    export CUDA_VISIBLE_DEVICES=""
+    echo "🧠 [Evaluator CPU Mode] CUDA_VISIBLE_DEVICES='' activado -> 0 MiB de VRAM utilizados."
+fi
 
 # Warmup asíncrono en segundo plano: precalienta kernels CUDA al iniciar
 (
