@@ -11,6 +11,7 @@ casos concluyentes de alta fidelidad.
 import os
 import sys
 import re
+import time
 import json
 import urllib.request
 import urllib.error
@@ -26,6 +27,42 @@ from .config import (
     EVALUATOR_REASONING_EFFORT,
     MASTER_KEY,
 )
+
+
+_EVALUATOR_HEALTH_CACHE: Dict[str, Any] = {"port": None, "healthy": None, "checked_at": 0.0}
+_EVALUATOR_HEALTH_TTL = float(os.getenv("EVALUATOR_HEALTH_TTL", "10.0"))
+
+
+def is_evaluator_available(backend_port: Optional[int] = None, force_refresh: bool = False) -> bool:
+    """
+    Detecta de forma liviana (caché TTL 10s, timeout 0.35s) si el servicio evaluador (:18300) está activo.
+    Si el servicio está apagado, el Gateway lo omite del flujo con 0 ms de bloqueo y lo reincorpora
+    automáticamente en cuanto vuelva a responder /health == 200.
+    """
+    port = backend_port or EVALUATOR_BACKEND_PORT or int(os.getenv("EVALUATOR_BACKEND_PORT", "18300"))
+    now = time.monotonic()
+    if (
+        not force_refresh
+        and _EVALUATOR_HEALTH_CACHE["port"] == port
+        and _EVALUATOR_HEALTH_CACHE["healthy"] is not None
+        and (now - _EVALUATOR_HEALTH_CACHE["checked_at"]) < _EVALUATOR_HEALTH_TTL
+    ):
+        return bool(_EVALUATOR_HEALTH_CACHE["healthy"])
+
+    healthy = False
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/health", method="GET")
+        with urllib.request.urlopen(req, timeout=0.35) as resp:
+            healthy = (resp.status == 200)
+    except Exception:
+        healthy = False
+
+    prev = _EVALUATOR_HEALTH_CACHE["healthy"]
+    _EVALUATOR_HEALTH_CACHE.update({"port": port, "healthy": healthy, "checked_at": now})
+    if prev is None or prev != healthy:
+        state_lbl = "ACTIVO (incorporado al flujo CRAG)" if healthy else "INACTIVO (omitido del flujo hasta reactivación)"
+        print(f"🔌 [RAG Evaluator] Estado en :{port} -> {state_lbl}", file=sys.stderr, flush=True)
+    return healthy
 
 
 def _extract_clean_json(text: str) -> Optional[Dict[str, Any]]:
@@ -363,20 +400,21 @@ def evaluate_context_sufficiency(
             "evaluador": "fast_pass"
         }
 
-    # 2. Evaluación con Backend SLM en puerto 18300 (Condicional según modelo en .env)
+    # 2. Evaluación con Backend SLM en puerto 18300 (solo si el servicio está activo)
     backend_port = EVALUATOR_BACKEND_PORT or int(os.getenv("EVALUATOR_BACKEND_PORT", "18300"))
-    try:
-        if _is_rwkv_evaluator():
-            rwkv_timeout = max(effective_timeout, 6.5) if len(context_text) > 15000 else effective_timeout
-            eval_res = _evaluate_with_rwkv_linear(query_str, context_text, backend_port, rwkv_timeout)
-        else:
-            eval_res = _evaluate_with_twil_json(query_str, context_text, backend_port, effective_timeout)
+    if is_evaluator_available(backend_port):
+        try:
+            if _is_rwkv_evaluator():
+                rwkv_timeout = max(effective_timeout, 6.5) if len(context_text) > 15000 else effective_timeout
+                eval_res = _evaluate_with_rwkv_linear(query_str, context_text, backend_port, rwkv_timeout)
+            else:
+                eval_res = _evaluate_with_twil_json(query_str, context_text, backend_port, effective_timeout)
 
-        if eval_res:
-            return eval_res
-    except Exception as exc:
-        # Fallback silencioso y resiliente ante indisponibilidad del servicio local
-        print(f"ℹ️ [RAG Evaluator] Fallback heurístico activado (puerto {backend_port} no disponible o timeout: {exc})", file=sys.stderr, flush=True)
+            if eval_res:
+                return eval_res
+        except Exception as exc:
+            # Fallback silencioso y resiliente ante indisponibilidad o timeout del servicio local
+            print(f"ℹ️ [RAG Evaluator] Fallback heurístico activado (puerto {backend_port} error/timeout: {exc})", file=sys.stderr, flush=True)
 
     # 3. Fallback Heurístico (Resiliencia ante fallo del backend 18300)
     has_direct_doc_read = (
@@ -425,5 +463,6 @@ def evaluate_context_sufficiency(
 
 
 __all__ = [
-    "evaluate_context_sufficiency"
+    "evaluate_context_sufficiency",
+    "is_evaluator_available",
 ]

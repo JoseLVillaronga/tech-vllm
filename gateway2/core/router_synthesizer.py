@@ -287,8 +287,7 @@ def _deduce_pdf_title(markdown_content: str, messages: Optional[List[Dict[str, A
         for m in reversed(messages):
             if m.get("role") == "user" and isinstance(m.get("content"), str):
                 txt = m["content"].strip()
-                if "[CONSULTA ACTUAL DEL USUARIO]:" in txt:
-                    txt = txt.split("[CONSULTA ACTUAL DEL USUARIO]:", 1)[1].strip()
+                txt = re.sub(r"^\[CONSULTA ACTUAL DEL USUARIO[^\]]*\]:\s*", "", txt).strip()
                 txt = re.sub(r"\[DIRECTIVA DE CONTROL.*?$", "", txt, flags=re.DOTALL).strip()
                 txt = re.sub(r"<contexto_verificado>.*?</contexto_verificado>", "", txt, flags=re.DOTALL).strip()
                 txt = re.sub(r"\[INSTRUCCIÓN AL ASISTENTE.*?$", "", txt, flags=re.DOTALL).strip()
@@ -560,8 +559,7 @@ async def process_router_synthesizer(
 
     # Extraer consulta limpia despojando inyecciones de middleware previo para decisiones lógicas puras (Ley 4)
     clean_user_text = user_query
-    if clean_user_text.startswith("[CONSULTA ACTUAL DEL USUARIO]:"):
-        clean_user_text = clean_user_text[len("[CONSULTA ACTUAL DEL USUARIO]:"):].strip()
+    clean_user_text = re.sub(r"^\[CONSULTA ACTUAL DEL USUARIO[^\]]*\]:\s*", "", clean_user_text).strip()
     clean_user_text = re.sub(r'\[DIRECTIVA DE CONTROL.*?$', '', clean_user_text, flags=re.DOTALL).strip()
     clean_user_text = re.sub(r'\[FASE DE INVESTIGACIÓN.*?$', '', clean_user_text, flags=re.DOTALL).strip()
     if not clean_user_text:

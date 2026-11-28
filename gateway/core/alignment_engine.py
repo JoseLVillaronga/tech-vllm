@@ -2,7 +2,9 @@ import os
 import sys
 import re
 import time
+import hashlib
 import asyncio
+from collections import OrderedDict
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from gateway.core.database import get_db
@@ -143,8 +145,12 @@ cached_alignment_settings: Dict[str, Any] = dict(DEFAULT_ALIGNMENT_SETTINGS)
 cached_alignment_lock = asyncio.Lock()
 
 
+_TURN_TIMESTAMP_CACHE: "OrderedDict[str, str]" = OrderedDict()
+_TURN_TIMESTAMP_CACHE_MAX = 256
+
+
 def get_current_time_str() -> str:
-    """Retorna la fecha y hora local formateada en español."""
+    """Retorna la fecha local formateada en español (sin HH:MM:SS para preservar KV Cache prefix hit)."""
     now_local = datetime.now()
     dias_semana = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
     meses_ano = [
@@ -153,7 +159,39 @@ def get_current_time_str() -> str:
     ]
     dia_nombre = dias_semana[now_local.weekday()]
     mes_nombre = meses_ano[now_local.month - 1]
-    return f"Fecha y hora actual: {dia_nombre} {now_local.day} de {mes_nombre} de {now_local.year}, {now_local.strftime('%H:%M:%S')} (Hora local)."
+    return f"Fecha y hora actual: {dia_nombre} {now_local.day} de {mes_nombre} de {now_local.year} (Hora local)."
+
+
+def get_frozen_turn_time_str(messages: List[Dict[str, Any]], user_query: str) -> str:
+    """
+    Retorna la hora local exacta (HH:MM:SS) congelada por turno de usuario.
+    Mantiene el mismo valor en todos los subturnos de tool-calling del mismo turno
+    (preservando 100% KV Cache Prefix Hit) y se actualiza al iniciar el siguiente turno del usuario.
+    """
+    user_msgs = [m for m in messages if isinstance(m, dict) and m.get("role") == "user"]
+    user_turn_count = len(user_msgs)
+    first_user_raw = ""
+    if user_msgs:
+        fc = user_msgs[0].get("content", "")
+        if isinstance(fc, str):
+            first_user_raw = fc[:200]
+        elif isinstance(fc, list):
+            first_user_raw = " ".join(str(p.get("text", "")) for p in fc if isinstance(p, dict))[:200]
+
+    clean_q = re.sub(r"^\[CONSULTA ACTUAL DEL USUARIO[^\]]*\]:\s*", "", user_query or "").strip()
+    clean_q = clean_q.split("[DIRECTIVA DE CONTROL")[0].strip()
+    fingerprint = f"{user_turn_count}|{first_user_raw}|{clean_q[:500]}"
+    key = hashlib.sha256(fingerprint.encode("utf-8", errors="ignore")).hexdigest()[:24]
+
+    if key in _TURN_TIMESTAMP_CACHE:
+        _TURN_TIMESTAMP_CACHE.move_to_end(key)
+        return _TURN_TIMESTAMP_CACHE[key]
+
+    now_hms = datetime.now().strftime("%H:%M:%S")
+    _TURN_TIMESTAMP_CACHE[key] = now_hms
+    if len(_TURN_TIMESTAMP_CACHE) > _TURN_TIMESTAMP_CACHE_MAX:
+        _TURN_TIMESTAMP_CACHE.popitem(last=False)
+    return now_hms
 
 
 def get_alignment_settings() -> Dict[str, Any]:
@@ -480,15 +518,21 @@ async def enrich_chat_payload(
 
         # Anclaje explícito del target actual para prevenir atención errática / crosstalk hacia turnos anteriores (sólo en 'full')
         if mode == "full":
+            if settings.get("inject_temporal", True):
+                turn_hms = get_frozen_turn_time_str(messages, user_query)
+                user_anchor_header = f"[CONSULTA ACTUAL DEL USUARIO | {turn_hms}]:"
+            else:
+                user_anchor_header = "[CONSULTA ACTUAL DEL USUARIO]:"
+
             if isinstance(content_val, str):
-                if not content_val.startswith("[CONSULTA ACTUAL DEL USUARIO]:"):
-                    last_user_msg["content"] = f"[CONSULTA ACTUAL DEL USUARIO]:\n{content_val}"
+                if not content_val.startswith("[CONSULTA ACTUAL DEL USUARIO"):
+                    last_user_msg["content"] = f"{user_anchor_header}\n{content_val}"
             elif isinstance(content_val, list) and content_val:
                 first_part = content_val[0]
                 if isinstance(first_part, dict) and first_part.get("type") == "text":
                     txt = first_part.get("text", "")
-                    if not txt.startswith("[CONSULTA ACTUAL DEL USUARIO]:"):
-                        first_part["text"] = f"[CONSULTA ACTUAL DEL USUARIO]:\n{txt}"
+                    if not txt.startswith("[CONSULTA ACTUAL DEL USUARIO"):
+                        first_part["text"] = f"{user_anchor_header}\n{txt}"
 
     # 2. Refuerzo Dinámico de Grounding Anti-Decay (MEA) en Consultas Sensibles y Repreguntas Contextuales (sólo en 'full')
     rag_tool_signatures = [
@@ -605,8 +649,7 @@ async def enrich_chat_payload(
         clean_query = user_query
         if "[DIRECTIVA DE CONTROL" in clean_query:
             clean_query = clean_query.split("[DIRECTIVA DE CONTROL")[0]
-        if "[CONSULTA ACTUAL DEL USUARIO]:" in clean_query:
-            clean_query = clean_query.replace("[CONSULTA ACTUAL DEL USUARIO]:", "")
+        clean_query = re.sub(r"^\[CONSULTA ACTUAL DEL USUARIO[^\]]*\]:\s*", "", clean_query)
         clean_query = clean_query.strip()
 
         if clean_query:

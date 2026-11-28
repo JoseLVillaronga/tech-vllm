@@ -13,9 +13,10 @@ DEFAULT_MAX_EXPLORATION_CALLS = 4
 DEFAULT_MAX_TOOL_CALLS_PER_TURN = 7
 
 try:
-    from rag.evaluator import evaluate_context_sufficiency
+    from rag.evaluator import evaluate_context_sufficiency, is_evaluator_available
 except Exception:
     evaluate_context_sufficiency = None
+    is_evaluator_available = None
 
 
 def get_max_tool_calls_per_turn() -> int:
@@ -306,11 +307,19 @@ def apply_tool_budget_governor(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Di
             "evaluador": "nav_only"
         }
     elif evaluate_context_sufficiency and user_query and combined_tool_text:
-        try:
-            eval_result = evaluate_context_sufficiency(user_query, combined_tool_text)
-        except Exception as eval_err:
-            print(f"⚠️ [Tool Governor] Error evaluando suficiencia: {eval_err}", file=sys.stderr, flush=True)
-            eval_result = {"suficiente": True, "motivo": "Excepción en evaluador", "faltantes": [], "evaluador": "error"}
+        if is_evaluator_available is not None and not is_evaluator_available():
+            eval_result = {
+                "suficiente": True,
+                "motivo": "Servicio evaluador apagado; flujo directo sin bloqueo.",
+                "faltantes": [],
+                "evaluador": "service_offline",
+            }
+        else:
+            try:
+                eval_result = evaluate_context_sufficiency(user_query, combined_tool_text)
+            except Exception as eval_err:
+                print(f"⚠️ [Tool Governor] Error evaluando suficiencia: {eval_err}", file=sys.stderr, flush=True)
+                eval_result = {"suficiente": True, "motivo": "Excepción en evaluador", "faltantes": [], "evaluador": "error"}
 
     is_sufficient = eval_result.get("suficiente", True)
     eval_reason = eval_result.get("motivo", "")

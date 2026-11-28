@@ -374,7 +374,7 @@ class TestGatewayCore(unittest.TestCase):
         self.assertEqual(len(user_msgs_in_res), max_turns)
         self.assertEqual(user_msgs_in_res[0]["content"], f"Turno {22 - max_turns + 1}")
         self.assertIn("Turno 22", user_msgs_in_res[-1]["content"])
-        self.assertTrue(user_msgs_in_res[-1]["content"].startswith("[CONSULTA ACTUAL DEL USUARIO]:"))
+        self.assertTrue(user_msgs_in_res[-1]["content"].startswith("[CONSULTA ACTUAL DEL USUARIO"))
         self.assertEqual(res_pruned["messages"][0]["role"], "system")
         self.assertFalse(res_pruned.get("cache_prompt"))
 
@@ -832,7 +832,60 @@ class TestGatewayCore(unittest.TestCase):
 
         # Debe preservar la consulta sin inyectar la directiva de seguimiento normativo MEA
         self.assertNotIn("[DIRECTIVA DE CONTROL Y GROUNDING OBLIGATORIO (SEGUIMIENTO - MEA)]", last_msg)
-        self.assertEqual(last_msg, "[CONSULTA ACTUAL DEL USUARIO]:\nMostrame el pronostico detallado de mañana")
+        self.assertRegex(last_msg, r"^\[CONSULTA ACTUAL DEL USUARIO(?: \| \d{2}:\d{2}:\d{2})?\]:\nMostrame el pronostico detallado de mañana$")
+
+    def test_frozen_turn_timestamp_preserves_kv_cache(self):
+        import asyncio
+        from unittest.mock import patch
+        from datetime import datetime as real_dt
+        from gateway.core.alignment_engine import enrich_chat_payload, _TURN_TIMESTAMP_CACHE
+
+        _TURN_TIMESTAMP_CACHE.clear()
+        t1 = real_dt(2026, 11, 28, 10, 0, 1)
+        t2 = real_dt(2026, 11, 28, 10, 0, 45)
+        t3 = real_dt(2026, 11, 28, 10, 2, 15)
+
+        with patch("gateway.core.alignment_engine.datetime") as mock_dt:
+            # Subturno 1 del Turno 1 de usuario
+            mock_dt.now.return_value = t1
+            p1 = {"model": "CorpAI-Gen", "messages": [{"role": "user", "content": "Consulta A"}], "tools": []}
+            r1 = asyncio.run(enrich_chat_payload(p1, actual_model="CorpAI-Gen", is_cloud_request=False, alignment_mode="full"))
+            sys1 = r1["messages"][0]["content"]
+            u1 = r1["messages"][-1]["content"]
+            self.assertIn("10:00:01", u1)
+            self.assertNotIn("10:00:01", sys1)
+
+            # Subturno 2 del MISMO Turno 1 (tras tool call, 44s después): debe mantener 10:00:01 y mismo system prompt
+            mock_dt.now.return_value = t2
+            p2 = {
+                "model": "CorpAI-Gen",
+                "messages": [
+                    {"role": "user", "content": "Consulta A"},
+                    {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "buscar_item", "arguments": "{}"}}]},
+                    {"role": "tool", "tool_call_id": "c1", "name": "buscar_item", "content": "ok"}
+                ],
+                "tools": []
+            }
+            r2 = asyncio.run(enrich_chat_payload(p2, actual_model="CorpAI-Gen", is_cloud_request=False, alignment_mode="full"))
+            self.assertEqual(r2["messages"][0]["content"], sys1)
+            u2 = [m["content"] for m in r2["messages"] if m["role"] == "user"][-1]
+            self.assertEqual(u2, u1)
+
+            # Turno 2 del usuario (2 minutos después): debe actualizar hora a 10:02:15 sin mutar system prompt
+            mock_dt.now.return_value = t3
+            p3 = {
+                "model": "CorpAI-Gen",
+                "messages": [
+                    {"role": "user", "content": "Consulta A"},
+                    {"role": "assistant", "content": "Respuesta A"},
+                    {"role": "user", "content": "Consulta B"}
+                ],
+                "tools": []
+            }
+            r3 = asyncio.run(enrich_chat_payload(p3, actual_model="CorpAI-Gen", is_cloud_request=False, alignment_mode="full"))
+            self.assertEqual(r3["messages"][0]["content"], sys1)
+            u3 = r3["messages"][-1]["content"]
+            self.assertIn("10:02:15", u3)
 
     def test_database_singleton(self):
         from gateway.core.database import get_mongo_client, get_db
