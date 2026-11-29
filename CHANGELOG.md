@@ -3,6 +3,18 @@
 Todos los cambios notables en este proyecto serán documentados en este archivo.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
+## [2.15.1] - 2026-11-29
+
+### Added
+- **Selección Dinámica de Resolución y Relación de Aspecto en Tool Open-WebUI (`tools/openwebui_image_tool.py` v1.2.0):**
+  - Exposición del parámetro opcional `size: Optional[str] = None` en `generar_imagen`: cuando se omite aplica `Valves.SIZE` (`1024x1024` por defecto), y cuando el prompt o el LLM lo ameritan permite elegir libremente `WIDTHxHEIGHT` o alias (`16:9` → `1344x768`, `21:9` → `1536x640`, `3:2` → `1248x832`, `7:6` → `1088x960`, `6:7` → `960x1088`, `9:16` → `768x1344`, `1:1` → `1024x1024`).
+  - Red de seguridad anti-OOM mediante `Valves.MAX_DIMENSION` (default `1536`, escalado proporcional preservando relación de aspecto y redondeo a múltiplos de `16`) y `Valves.TIMEOUT` configurable (default `300` s, alineado con `IMAGE_GENERATION_TIMEOUT`).
+  - Validado en campo con **Qwen-Image 2.1 (`Q5_K_M`)** sobre RTX 3090: selección autónoma de `1088x960` (7:6 formato medio), `1536x640` (21:9 Cinemascope) y `1248x832` (3:2 gran formato) en ~32–36 s por imagen.
+
+### Changed
+- **Documentación sincronizada (`MANUAL_OPENWEBUI.md`):**
+  - Actualizada la sección de la Herramienta 6 (`tools/openwebui_image_tool.py` v1.2.0) con las nuevas Valves (`SIZE`, `MAX_DIMENSION`, `TIMEOUT`), soporte multi-aspecto y recordatorio operativo de configuración de `GATEWAY_URL` desde Docker.
+
 ## [2.15.0] - 2026-11-28
 
 ### Added
