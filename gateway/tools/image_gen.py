@@ -74,7 +74,12 @@ async def handle_image_generation_request(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        img_timeout = float(os.getenv("IMAGE_GENERATION_TIMEOUT", "120.0"))
+    except ValueError:
+        img_timeout = 120.0
+
+    try:
+        async with httpx.AsyncClient(timeout=img_timeout) as client:
             resp = await client.post(backend_url, headers=headers, content=body)
 
         if resp.status_code != 200:

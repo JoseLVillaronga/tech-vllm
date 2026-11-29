@@ -3,6 +3,23 @@
 Todos los cambios notables en este proyecto serán documentados en este archivo.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
+## [2.15.0] - 2026-11-28
+
+### Added
+- **Selector Dinámico de Dispositivo y Modelos Split en Difusión (`sd-image-srv.sh`, `.env.example`):**
+  - Incorporada la variable `SD_DEVICE` con tres modos operativos: `cpu` (0 MB VRAM, 100% RAM), `gpu` (CUDA en VRAM) y `offload` (`--offload-to-cpu`, pesos en RAM y cómputo en GPU).
+  - Soporte nativo para arquitecturas split multi-archivo (`SD_DIFFUSION_MODEL`, `SD_VAE`, `SD_LLM`, `SD_DIFFUSION_FA`, `SD_FLOW_SHIFT`), habilitando ejecución directa en `stable-diffusion.cpp` (CUDA) de **Z-Image-Turbo**, **Qwen-Image-2.1** y **FLUX.2 [klein] 9B** además de modelos monolíticos (`SDXL-Turbo`, `HiDream-O1-Image`).
+  - Pre-resolución portable de `$SD_DIR` antes de cargar `.env` para garantizar expansión determinista de rutas sin hardcodear directorios de usuario (Invariante 4 MEA).
+- **Microservicio Modular para HiDream-I1-Full GGUF (`app_image_hidream.py`, `sd-image-srv.sh`):**
+  - Nuevo servidor FastAPI OpenAI-compatible (`/v1/images/generations`, `/v1/models`, `/health`) basado en `diffusers` (`HiDreamImagePipeline` + `GGUFQuantizationConfig` + `enable_model_cpu_offload()`), con logs de progreso paso a paso (`callback_on_step_end`) y protección de concurrencia mediante `asyncio.Lock()`.
+  - Despacho condicional automático en `sd-image-srv.sh`: si `SD_MODEL` o `SD_DIFFUSION_MODEL` apunta a `hidream-i1*.gguf`, ejecuta `app_image_hidream.py`; para cualquier otro modelo mantiene `sd-server`.
+- **Timeout Dinámico de Generación de Imágenes (`IMAGE_GENERATION_TIMEOUT`):**
+  - Nueva variable de entorno `IMAGE_GENERATION_TIMEOUT` (default `120` s) leída dinámicamente en `dashboard/routes/tests.py`, `gateway2/tools/image_gen.py`, `gateway/tools/image_gen.py` y `gunicorn.conf.py` (auto-ajuste del worker a `max(GUNICORN_TIMEOUT, IMAGE_GENERATION_TIMEOUT + 30)`).
+
+### Fixed
+- **Renderizado `b64_json` en Laboratorio / Test del Dashboard (`dashboard/routes/tests.py`):**
+  - Conversión automática de respuestas `data[].b64_json` (emitidas por `sd-server` y `app_image_hidream.py`) a `data:image/png;base64,...` en `data[].url` para visualización directa en la pestaña «Laboratorio / Test».
+
 ## [2.14.0] - 2026-10-28
 
 ### Added

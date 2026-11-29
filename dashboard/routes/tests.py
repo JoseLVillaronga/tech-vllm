@@ -153,7 +153,21 @@ def api_test_image():
     }
     
     try:
-        res = requests.post(url, json=payload, headers=headers, timeout=120)
+        img_timeout = float(current_vars.get("IMAGE_GENERATION_TIMEOUT") or os.getenv("IMAGE_GENERATION_TIMEOUT", "120"))
+    except ValueError:
+        img_timeout = 120.0
+
+    try:
+        res = requests.post(url, json=payload, headers=headers, timeout=img_timeout)
+        if res.status_code == 200:
+            try:
+                res_json = res.json()
+                for item in res_json.get("data", []):
+                    if not item.get("url") and item.get("b64_json"):
+                        item["url"] = f"data:image/png;base64,{item['b64_json']}"
+                return jsonify(res_json), 200
+            except Exception:
+                pass
         return Response(res.text, status=res.status_code, content_type="application/json")
     except Exception as e:
         return jsonify({"error": f"No se pudo conectar al servicio de Generación de Imágenes (puerto {port}): {str(e)}"}), 502
