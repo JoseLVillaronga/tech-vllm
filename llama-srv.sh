@@ -54,12 +54,15 @@ MODEL_LOWER="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 IS_FLINT=false
 IS_INKLING=false
 IS_OLALA=false
+IS_QWEN4=false
 if [[ "${MODEL_LOWER}" == *flint* ]]; then
     IS_FLINT=true
 elif [[ "${MODEL_LOWER}" == *inkling* ]]; then
     IS_INKLING=true
 elif [[ "${MODEL_LOWER}" == *olala* ]]; then
     IS_OLALA=true
+elif [[ "${MODEL_LOWER}" == *qwen4* ]]; then
+    IS_QWEN4=true
 fi
 
 # Selección dinámica del binario llama-server (Conmutación automática por familia)
@@ -139,7 +142,7 @@ fi
 
 # 5.2 Parámetros Condicionales por Arquitectura (MoE vs Denso)
 IS_MOE="${LLAMA_IS_MOE:-false}"
-if [ "${IS_FLINT}" = "true" ] || [ "${IS_INKLING}" = "true" ] || [ "${IS_OLALA}" = "true" ]; then
+if [ "${IS_FLINT}" = "true" ] || [ "${IS_INKLING}" = "true" ] || [ "${IS_OLALA}" = "true" ] || [ "${IS_QWEN4}" = "true" ]; then
     IS_MOE="true"
 fi
 MOE_ARGS=()
@@ -155,6 +158,19 @@ if [ "${IS_MOE}" = "true" ]; then
 else
     ARCH_TYPE="Denso (Dense Transformer)"
     MOE_DESC="No aplica (desactivado)"
+fi
+
+# 5.2.0 Override de Tensores a RAM/CPU (ej. engramas/PLE de Qwen4: per_layer_token_embd.weight=CPU)
+OVERRIDE_TENSOR_ARGS=()
+RAW_OVERRIDE_TENSOR="${LLAMA_OVERRIDE_TENSOR:-}"
+if [ -z "${RAW_OVERRIDE_TENSOR}" ] && [ "${IS_QWEN4}" = "true" ]; then
+    RAW_OVERRIDE_TENSOR="per_layer_token_embd.weight=CPU"
+fi
+if [ -n "${RAW_OVERRIDE_TENSOR}" ] && [ "${RAW_OVERRIDE_TENSOR}" != "off" ] && [ "${RAW_OVERRIDE_TENSOR}" != "none" ]; then
+    OVERRIDE_TENSOR_ARGS=(-ot "${RAW_OVERRIDE_TENSOR}")
+    OVERRIDE_TENSOR_DESC="-ot ${RAW_OVERRIDE_TENSOR}"
+else
+    OVERRIDE_TENSOR_DESC="Ninguno (ubicación por defecto)"
 fi
 
 # 5.2.1 Soporte de Drafter Especulativo Opcional (ej. Inkling-2-Mini-ATX-Drafter-Q8_0.gguf)
@@ -265,6 +281,7 @@ echo "🚀 Micro-Batch (uB): ${UBATCH_SIZE}"
 echo "🎮 GPU Layers:       ${GPU_LAYERS}"
 echo "💭 Razonamiento:     ${REASONING_DESC}"
 echo "🔒 Modo de Carga:    ${LOAD_MODE_DESC}"
+echo "🧩 Override Tensor:  ${OVERRIDE_TENSOR_DESC}"
 echo "🧵 Hilos CPU:        ${THREADS}"
 echo "👥 Slots Paralelos:  ${PARALLEL}"
 echo "💾 Ruta Slots KV:    ${SLOT_SAVE_PATH}"
@@ -314,6 +331,7 @@ exec "${LLAMA_BIN}" \
   "${MMPROJ_ARGS[@]}" \
   "${DRAFTER_ARGS[@]}" \
   "${MOE_ARGS[@]}" \
+  "${OVERRIDE_TENSOR_ARGS[@]}" \
   "${CACHE_ARGS[@]}" \
   "${CHAT_TEMPLATE_ARGS[@]}" \
   --ctx-size "${CTX_SIZE}" \
